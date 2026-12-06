@@ -1,4 +1,4 @@
-# Channel Implementation
+# Channel Patterns and Scenarios
 
 #### 🧱 Core Channel Concepts
 
@@ -181,10 +181,6 @@ func nilChannelDemo() {
 {% endcode %}
 
 ***
-
-
-
-
 
 ## Concurrency Patterns
 

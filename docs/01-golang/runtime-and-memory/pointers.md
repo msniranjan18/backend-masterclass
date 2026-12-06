@@ -351,6 +351,71 @@ type sliceHeader struct {
 }
 ```
 
+#### uintptr is a Number, not a Pointer
+
+In Go, a regular pointer (`*T`) is a reference type. The garbage collector (GC) tracks these pointers to know which memory is still in use. If you store a pointer in a slice or map, the GC assumes the object is still alive.
+
+However, sometimes you need to:
+
+- Perform arithmetic on addresses (e.g., `addr + 4`).
+- Convert an address to an integer for logging or hashing.
+- Pass an address to a C library (via `unsafe.Pointer`).
+
+The problem is that the GC does not track `uintptr`. It treats `uintptr` as a plain integer. If you store a memory address in a `uintptr` variable, the GC might collect the object it points to, leaving you with a "dangling pointer" (a memory address pointing to freed RAM).
+
+##### Hexadecimal is Just a Display Format
+
+Hexadecimal (base-16) is only a human-readable format for displaying binary numbers.
+
+- The CPU stores addresses in binary (e.g., `0x7ffe...`).
+- `uintptr` is an unsigned integer type (usually 64 bits on modern systems).
+- When you print a `uintptr`, you might format it as hex: `fmt.Printf("%x", addr)`.
+
+So, `uintptr` holds the value, and hex is just how you print that value.
+
+# 3. Why Not Just Use *T for Math?
+
+You cannot do arithmetic on regular pointers in Go.
+
+```go
+var p *int = &someInt
+p = p + 1 // ❌ Compile Error: invalid operation
+```
+
+To move the pointer by a certain number of bytes, you must convert it to uintptr, do the math, and (if necessary) convert back.
+
+#### The Safe Way: unsafe.Pointer vs uintptr
+
+Go provides `unsafe.Pointer` as the bridge. The rule is:
+
+- **`unsafe.Pointer`**: The GC **does** track this. You can convert `*T` ↔ `unsafe.Pointer`.
+- **`uintptr`**: The GC **does not** track this. You can convert `unsafe.Pointer` ↔ `uintptr`.
+
+**Correct Pattern:**
+
+```go
+p := &someInt
+
+// 1. Convert to unsafe.Pointer (GC-safe)
+ptr := unsafe.Pointer(p)
+
+// 2. Convert to uintptr for arithmetic
+addr := uintptr(ptr)
+
+// 3. Do math
+newAddr := addr + 4
+
+// 4. Convert back to unsafe.Pointer, then to *T
+newPtr := (*int)(unsafe.Pointer(newAddr))
+```
+
+#### Summary
+
+- `uintptr` is an integer type used to hold memory addresses when you need to do math or bypass GC tracking.
+- Hexadecimal is just a way to display the value of that integer.
+- We use `uintptr` because regular pointers (`*T`) cannot be used in arithmetic, and the GC ignores `uintptr` values (which is why you must be careful not to keep them alive if the underlying object might be freed).
+
+
 Passing a 10 MB `string` or 10 MB `[]byte` by value copies only **16 or 24 bytes**! Passing `*string` adds an unnecessary extra pointer indirection and forces the 16-byte header onto the heap. Only use `*string` when you explicitly need `nil` to represent an unset optional field.
 
 ### 4.3 Maps: `map[K]V` vs. `map[K]*V`

@@ -19,7 +19,8 @@
   * [Concurrency](01-golang/concurrency/README.md)
     * [Goroutine Scheduling](01-golang/concurrency/goroutine-scheduling.md)
     * [Channels](01-golang/concurrency/channels/README.md)
-      * [Channel Implementation](01-golang/concurrency/channels/channel-implementation.md)
+      * [Channel Internals](01-golang/concurrency/channels/channel-internals.md)    
+      * [Channel Patterns and Scenarios](01-golang/concurrency/channels/channel-patterns-scenarios.md)
       * [Channel Examples](01-golang/concurrency/channels/examples.md)
     * [Select](01-golang/concurrency/select.md)
     * [Sync and Context](01-golang/concurrency/sync-and-context.md)
@@ -84,6 +85,8 @@
 
 * [Docker](05-containers-and-kubernetes/docker/docker.md)
   * [Docker-Deep](05-containers-and-kubernetes/docker/docker-deep.md)
+  * [Docker-Handson](05-containers-and-kubernetes/docker/docker-handson.md)
+  * [Docker-Advance](05-containers-and-kubernetes/docker/docker-advance.md)
 * [Kubernetes](05-containers-and-kubernetes/kubernetes/kubernetes.md)
   * [Kubernetes-Deep](05-containers-and-kubernetes/kubernetes/kubernetes-deep.md)
   * [k8s Cluster Setup - Hard Way](05-containers-and-kubernetes/kubernetes/k8s-cluster-setup-hard-way.md)

@@ -81,11 +81,16 @@ Every process on Linux has a set of namespace pointers in `/proc/<pid>/ns/`. Whe
 
 ### 2.2 The Three Namespace Syscalls
 
-* **`clone(flags, ...)`:** Creates a brand-new child process directly inside newly created namespaces (`CLONE_NEWPID | CLONE_NEWNET | ...`).
+* **`clone(flags, ...)`:** 
+Creates a brand-new child process directly inside newly created namespaces (`CLONE_NEWPID | CLONE_NEWNET | ...`).
 
-* **`unshare(flags)`:** Moves the *currently running* process into new namespaces. *(Subtlety: `unshare(CLONE_NEWPID)` does NOT change the calling process's own PID—only its **future children** enter the new PID namespace!)*
+* **`unshare(flags)`:** 
+Moves the *currently running* process into new namespaces. 
+*(Subtlety: `unshare(CLONE_NEWPID)` does NOT change the calling process's own PID—only its **future children** enter the new PID namespace!)*
 
-* **`setns(fd, nstype)`:** Joins an **existing** namespace by opening `/proc/<target_pid>/ns/<type>`. This is literally how **`docker exec -it my-container bash`** works: `runc` opens the target container's `mnt`, `pid`, `net`, `ipc`, and `uts` namespace file descriptors, calls `setns()` on each, and `execve()`s `/bin/bash`!
+* **`setns(fd, nstype)`:** 
+Joins an **existing** namespace by opening a target process's namespace file descriptor (`/proc/<target_pid>/ns/<type>`). 
+This is literally how **`docker exec -it my-container bash`** works: `runc` opens the target container's `mnt`, `pid`, `net`, `ipc`, and `uts` namespace file descriptors, calls `setns()` on each, and `execve()`s `/bin/bash`!
 
 ### 2.3 Why `pivot_root` Beats `chroot`
 
