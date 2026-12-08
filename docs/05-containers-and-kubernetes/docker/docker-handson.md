@@ -190,6 +190,74 @@ rm -f my_secret.txt Dockerfile.secret
 docker rmi secret-test
 ```
 
+Here is a practical, real-world scenario: **Building a Docker image that needs to pull from a private GitHub repository.**
+
+### The Scenario
+You are building a Go application that depends on a private library hosted on GitHub. To build it, the `go mod download` command needs your GitHub Personal Access Token (PAT).
+
+### Step 1: Create the Secret File
+First, create a file on your machine with your GitHub token:
+
+```bash
+echo "ghp_YOUR_ACTUAL_GITHUB_TOKEN_HERE" > github_token.txt
+```
+
+### Step 2: Create the Dockerfile
+Here is how you would use the secret to clone the private repo **without** saving the token in the final image.
+
+```dockerfile
+# syntax=docker/dockerfile:1
+FROM golang:1.23 AS builder
+
+WORKDIR /app
+
+# 1. Install SSH client (often easier than HTTP for private repos)
+RUN apt-get update && apt-get install -y git openssh-client
+
+# 2. Use the secret to configure git
+# The secret is available at /run/secrets/github_token
+RUN --mount=type=secret,id=github_token \
+    git config --global url."https://$(cat /run/secrets/github_token)@github.com/".insteadOf "https://github.com/"
+
+# 3. Now you can download dependencies that require authentication
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+
+# 4. Copy the rest of the code and build
+COPY . .
+RUN go build -o myapp .
+
+# Final stage: Only copy the binary, not the secrets
+FROM alpine:3.20
+COPY --from=builder /app/myapp /myapp
+CMD ["/myapp"]
+```
+
+### Step 3: Run the Build
+```bash
+docker build --secret id=github_token,src=github_token.txt -t my-private-app .
+```
+
+### Why this is better than `ARG`?
+If you had done this:
+```dockerfile
+ARG GITHUB_TOKEN
+RUN git config ... $GITHUB_TOKEN
+```
+Then running `docker history my-private-app` would show:
+`ARG GITHUB_TOKEN=ghp_YOUR_ACTUAL_GITHUB_TOKEN_HERE`
+
+Anyone who pulls your image can see your private token.
+
+### With `--mount=type=secret`:
+Your token is used **only** during the `RUN` step to configure git. Once the build is finished, the token is gone. It is not in any layer, and it is not in `docker history`.
+
+### Other Practical Examples
+1.  **Signing a release:** Using an `SSH_KEY` to sign a Docker image with Cosign.
+2.  **Database Migrations:** Using a `DB_PASSWORD` to run `terraform apply` or `flyway migrate` during the build.
+3.  **Cloud Credentials:** Using an `AWS_KEY` to push a Docker image to Amazon ECR.
+
+
 ---
 
 ## Level 3: Custom Networking, Volumes & Production Compose
@@ -241,60 +309,29 @@ docker exec readonly-nginx touch /evil.sh || echo "Blocked: Read-only root files
 
 docker rm -f readonly-nginx
 ```
+This command starts an NGINX container with an **immutable (read-only) root filesystem**, mounting only two small, hardened in-memory (`tmpfs`) directories so NGINX can still write its runtime cache and PID/socket files without touching disk.
 
-### Lab 3.3: Production Docker Compose Stack (`healthcheck` + Dependency Gating)
+| Flag / Segment | What It Does | Why It Matters Here |
+| --- | --- | --- |
+| `docker run -d` | Runs the container in **detached** (background) mode and prints the container ID. | Keeps your terminal free so you can test HTTP requests against port `8089` or inspect mount points. |
+| `--name readonly-nginx` | Assigns a fixed container name. | Lets you run `docker logs readonly-nginx` or `docker exec -it readonly-nginx sh` directly without looking up a random ID. |
+| `--read-only` | Mounts the container's OverlayFS root filesystem (`rootfs`) as **read-only (`ro`)**. | Prevents an attacker (or buggy app) from modifying binaries, altering configs, or dropping malware anywhere on disk inside the container. |
+| `--tmpfs /var/cache/nginx:rw,noexec,nosuid,size=32m` | Mounts an in-memory `tmpfs` filesystem at `/var/cache/nginx` capped at **32 MiB**. | NGINX needs write access (`rw`) here for proxy/client temp buffers on startup. `noexec` blocks executing binaries dropped into cache, `nosuid` ignores setuid bits, and `size=32m` prevents a cache flood from exhausting host RAM. |
+| `--tmpfs /var/run:rw,noexec,nosuid,size=8m` | Mounts an in-memory `tmpfs` filesystem at `/var/run` capped at **8 MiB**. | NGINX writes its master process PID file (`nginx.pid`) here on startup; without this mount, `--read-only` causes NGINX to exit immediately with `Read-only file system`. |
+| `-p 8089:80` | Publishes host TCP port `8089` and forwards traffic to container port `80`. | Exposes the NGINX welcome page at `http://localhost:8089` without colliding with common port `80` or `8080` services. |
+| `nginx:alpine` | Uses the lightweight Alpine-based NGINX image. | Keeps the attack surface and image size minimal while running NGINX's standard entrypoint scripts. |
 
-```bash
-mkdir -p ~/docker-labs/compose-stack && cd ~/docker-labs/compose-stack
+#### What Happens Internally at Startup & Runtime
 
-cat <<'EOF' > docker-compose.yml
-services:
-  redis:
-    image: redis:7-alpine
-    command: ["redis-server", "--appendonly", "yes"]
-    volumes:
-      - redis-data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 3s
-      timeout: 2s
-      retries: 5
-    deploy:
-      resources:
-        limits:
-          cpus: "0.5"
-          memory: 128M
+1. **Filesystem Isolation:** `runc` mounts the merged OverlayFS layer with the `MS_RDONLY` flag, then overlays the two RAM-backed `tmpfs` mounts on top of `/var/cache/nginx` and `/var/run`.
+2. **Entrypoint Execution (`/docker-entrypoint.sh`):** NGINX's official image runs startup scripts in `/docker-entrypoint.d/` that modify `/etc/nginx/conf.d/default.conf` (for example, IPv6 listener auto-configuration). Because `/etc/nginx` is read-only, those entrypoint scripts log a harmless `can not modify /etc/nginx/conf.d/default.conf (read-only file system?)` warning and continue launching `nginx`.
+3. **Runtime Enforcement:** Any write outside `/var/cache/nginx` and `/var/run` (such as `touch /test` or writing to `/tmp`) fails immediately at the kernel VFS layer with `EROFS` (`Read-only file system`).
 
-  api:
-    image: lab-go-api:v1
-    ports:
-      - "8080:8080"
-    depends_on:
-      redis:
-        condition: service_healthy
-    read_only: true
-    tmpfs:
-      - /tmp:size=16M
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
-    deploy:
-      resources:
-        limits:
-          cpus: "0.5"
-          memory: 64M
+### Quick Commands to Verify the Behavior
 
-volumes:
-  redis-data:
-EOF
-
-docker compose up -d
-docker compose ps
-curl http://127.0.0.1:8080/healthz
-docker compose down -v
-```
-
+* **Confirm NGINX is serving traffic:** `curl -I http://localhost:8089` (returns `HTTP/1.1 200 OK`).
+* **Confirm rootfs immutability:** `docker exec readonly-nginx touch /evil.sh` (fails with `Read-only file system`).
+* **Confirm `noexec` on tmpfs:** `docker exec readonly-nginx sh -c 'cp /bin/sh /var/run/sh && /var/run/sh'` (fails with `Permission denied` even with `+x` permissions).
 ---
 
 ## Level 4: Security Hardening & Live Debugging Without a Shell
@@ -303,13 +340,37 @@ docker compose down -v
 
 ```bash
 # Run a container capped at 32MB RAM (with swap disabled) and allocate ~60MB in Python/sh:
-docker run --name oom-test --memory=32m --memory-swap=32m alpine:3.20 \
-  /bin/sh -c "dd if=/dev/zero bs=1M count=60 | base64 > /dev/null"
+docker run -d --name oom-test --memory=32m --memory-swap=32m alpine:3.20 \
+  /bin/sh -c "sleep 2; exec dd if=/dev/zero bs=60M count=1 of=/dev/null"
 
 # Inspect exact exit code (137 = 128 + 9 SIGKILL) and OOMKilled boolean:
 docker inspect -f 'ExitCode={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}}' oom-test
 docker rm oom-test
 ```
+
+This command launches a detached container with a strict 32 MB memory cap, pauses for 2 seconds so you have time to inspect its cgroup directory, and then replaces the shell with `dd` to allocate 60 MB at once—reliably triggering a cgroup OOM kill on PID 1.
+
+| Flag / Segment | What It Does | Why It Matters Here |
+| --- | --- | --- |
+| `docker run -d` | Runs the container in **detached** (background) mode and prints its full container ID immediately. | Gives your terminal prompt back right away so you can read `/sys/fs/cgroup/.../memory.events` while the container is still alive. |
+| `--name oom-test` | Assigns a fixed name to the container. | Lets you query `docker inspect oom-test` without copying a random container ID (note: running the command a second time without `docker rm -f oom-test` will fail with a name conflict). |
+| `--memory=32m` | Sets `memory.max` in the container's cgroup v2 directory to `33554432` bytes (32 MiB). | Any anonymous memory allocation inside this cgroup above 32 MB triggers the kernel OOM killer. |
+| `--memory-swap=32m` | Sets total memory + swap (`memory.max` + `memory.swap.max`) to 32 MiB. | Because `--memory-swap` equals `--memory`, swap usage for this container is capped at `0` bytes—preventing the process from spilling into swap instead of OOM-killing. |
+| `alpine:3.20` | Uses the lightweight Alpine 3.20 image (~7 MB). | Keeps baseline container overhead under ~1–2 MB so almost the entire 32 MB budget is available for the test allocation. |
+| `/bin/sh -c "..."` | Starts a POSIX shell as **PID 1** to execute the command string. | Needed to chain `sleep 2` and `exec dd ...` together. |
+| `sleep 2;` | Pauses execution for 2 seconds before allocating memory. | Creates a 2-second window where the cgroup path exists on disk so you can inspect `memory.current` and `memory.events` before teardown. |
+| `exec dd ...` | Replaces the `/bin/sh` process image in place with `dd` using the `execve` syscall. | Promotes `dd` to **PID 1** (keeping the exact same PID). When the kernel sends `SIGKILL` to `dd`, PID 1 dies immediately and the container exits with `137` instead of `/bin/sh` masking it with `0`. |
+| `if=/dev/zero` | Reads null (`0x00`) bytes from the kernel's virtual zero device. | Provides an infinite, fast stream of zeroed pages without disk I/O bottlenecks. |
+| `bs=60M count=1` | Allocates a **single 60 MiB buffer** in user-space memory for 1 read/write block. | Forces `dd` to request ~60 MB of anonymous RSS all at once—crossing the 32 MB cgroup ceiling on the first `read()` call and triggering `SIGKILL`. |
+| `of=/dev/null` | Discards the output bytes. | Avoids writing 60 MB to the container's OverlayFS writable layer. |
+
+#### Execution Timeline Inside the Container
+
+1. **0.0s:** `containerd-shim` creates the cgroup with `memory.max = 32M`, spawns `/bin/sh` as PID 1, and returns the container ID to your shell.
+2. **0.0s–2.0s:** PID 1 runs `sleep 2` (~1 MB RSS). Your host shell can read `/sys/fs/cgroup/.../memory.events` (`oom_kill 0`).
+3. **2.0s:** `exec` replaces `/bin/sh` with `dd` (still PID 1). `dd` allocates a 60 MB buffer and faults pages in from `/dev/zero`.
+4. **~2.01s:** Anonymous RSS hits `32 MB`. The kernel's cgroup OOM killer increments `oom_kill` to `1` in `memory.events` and sends `SIGKILL` to PID 1 (`dd`), terminating the container with exit code `137`.
+
 
 ### Lab 4.2: Live-Debugging a Distroless Container Using `nsenter`
 

@@ -84,11 +84,16 @@
 ## 05 · Containers & Kubernetes
 
 * [Docker](05-containers-and-kubernetes/docker/docker.md)
+  * [Docker-Debug](05-containers-and-kubernetes/docker/docker-debug.md)
   * [Docker-Deep](05-containers-and-kubernetes/docker/docker-deep.md)
   * [Docker-Handson](05-containers-and-kubernetes/docker/docker-handson.md)
   * [Docker-Advance](05-containers-and-kubernetes/docker/docker-advance.md)
 * [Kubernetes](05-containers-and-kubernetes/kubernetes/kubernetes.md)
+  * [Kubernetes-Handson](05-containers-and-kubernetes/kubernetes/kubernetes-handson.md)
   * [Kubernetes-Deep](05-containers-and-kubernetes/kubernetes/kubernetes-deep.md)
+  * [Kubernetes-Advance](05-containers-and-kubernetes/kubernetes/kubernetes-advance.md)
+  * [Kubernetes-Debug](05-containers-and-kubernetes/kubernetes/kubernetes-debug.md)
+  * [Kubernetes-DinD](05-containers-and-kubernetes/kubernetes/kubernetes-d-in-d.md) 
   * [k8s Cluster Setup - Hard Way](05-containers-and-kubernetes/kubernetes/k8s-cluster-setup-hard-way.md)
 * [Indexers & Informers](05-containers-and-kubernetes/indexers-and-informers.md)
 * [Controllers/Operators](05-containers-and-kubernetes/controllers-operators.md)
