@@ -8,6 +8,10 @@
 * [IaaS Mental Model](00-start-here/iaas-mental-model.md)
 * [Glossary](00-start-here/glossary.md)
 
+## 00 · DSA
+
+* [DSA Patterns](00-dsa/dsa-patterns.md)
+
 ## 01 · Golang
 
 * [Golang](01-golang/README.md)
